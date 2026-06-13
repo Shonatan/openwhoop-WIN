@@ -69,7 +69,7 @@ impl DatabaseHandler {
             rr: model
                 .rr_intervals
                 .split(',')
-                .filter_map(|rr| rr.parse().ok())
+                .filter_map(|rr| rr.parse::<u16>().ok())
                 .collect(),
             imu_data: {
                 if let Some(data) = model.imu_data {
