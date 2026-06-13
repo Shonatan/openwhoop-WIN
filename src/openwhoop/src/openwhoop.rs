@@ -23,6 +23,14 @@ pub struct OpenWhoop {
     pub last_history_packet: Option<HistoryReading>,
     pub history_packets: Vec<HistoryReading>,
     pub generation: WhoopGeneration,
+    /// Set once the device reports that history transfer is complete, so the
+    /// Gen4 sync loop can stop instead of waiting out a timeout while the strap
+    /// keeps streaming console-log notifications.
+    pub history_complete: bool,
+    /// Monotonic count of history readings parsed. The Gen4 sync loop watches
+    /// this to detect when readings stop arriving (vs. console-log chatter that
+    /// would otherwise keep a plain notification-idle timer from firing).
+    pub history_reading_count: u64,
 }
 
 impl OpenWhoop {
@@ -33,6 +41,8 @@ impl OpenWhoop {
             last_history_packet: None,
             history_packets: Vec::new(),
             generation,
+            history_complete: false,
+            history_reading_count: 0,
         }
     }
 
@@ -161,9 +171,12 @@ impl OpenWhoop {
                 }
 
                 self.history_packets.push(hr);
+                self.history_reading_count += 1;
             }
             WhoopData::HistoryMetadata { end_data, cmd, .. } => match cmd {
-                MetadataType::HistoryComplete => {}
+                MetadataType::HistoryComplete => {
+                    self.history_complete = true;
+                }
                 MetadataType::HistoryStart => {}
                 MetadataType::HistoryEnd => {
                     self.database

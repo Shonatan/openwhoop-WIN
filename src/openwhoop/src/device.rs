@@ -238,19 +238,35 @@ where
             .await?;
         self.send_command(WhoopPacket::history_start()).await?;
 
+        // Stop when the device reports history complete, or when no new history
+        // reading has arrived for `history_idle`. The strap keeps streaming
+        // console-log notifications after the readings end, so a plain
+        // notification-idle never fires and the sync would run until timeout.
+        let history_idle = Duration::from_secs(15);
+        let idle = sleep(history_idle);
+        tokio::pin!(idle);
+
         loop {
             if should_exit.load(Ordering::SeqCst) {
                 break;
             }
             tokio::select! {
-                _ = sleep(Duration::from_secs(10)) => {
+                _ = &mut idle => {
                     if self.on_sleep().await? {
                         error!("Whoop disconnected");
                     }
                     break;
                 }
                 Some(notification) = notifications.next() => {
+                    let before = self.whoop.history_reading_count;
                     self.handle_sync_notification(notification).await?;
+                    if self.whoop.history_complete {
+                        info!("history transfer complete");
+                        break;
+                    }
+                    if self.whoop.history_reading_count > before {
+                        idle.as_mut().reset(tokio::time::Instant::now() + history_idle);
+                    }
                 }
             }
         }
