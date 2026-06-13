@@ -39,7 +39,7 @@ use tokio::time::sleep;
 
 const OPENWHOOP_CONFIG_DIR: &str = ".openwhoop";
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub type DeviceId = BDAddr;
 
 #[cfg(target_os = "macos")]
@@ -282,8 +282,12 @@ fn openwhoop_config_dir_from(home: impl Into<PathBuf>) -> PathBuf {
     home.into().join(OPENWHOOP_CONFIG_DIR)
 }
 
+fn user_home_dir() -> Option<std::ffi::OsString> {
+    env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"))
+}
+
 fn openwhoop_config_dir() -> Option<PathBuf> {
-    env::var_os("HOME").map(openwhoop_config_dir_from)
+    user_home_dir().map(openwhoop_config_dir_from)
 }
 
 fn openwhoop_env_path_from(home: impl Into<PathBuf>) -> PathBuf {
@@ -291,7 +295,7 @@ fn openwhoop_env_path_from(home: impl Into<PathBuf>) -> PathBuf {
 }
 
 fn openwhoop_env_path() -> Option<PathBuf> {
-    env::var_os("HOME").map(openwhoop_env_path_from)
+    user_home_dir().map(openwhoop_env_path_from)
 }
 
 fn format_dotenv_value(value: &str) -> String {
@@ -658,11 +662,17 @@ async fn scan_command(
     adapter: &Adapter,
     device_id: Option<DeviceId>,
 ) -> anyhow::Result<(Peripheral, WhoopGeneration)> {
-    adapter
-        .start_scan(ScanFilter {
-            services: ALL_WHOOP_SERVICES.to_vec(),
-        })
-        .await?;
+    // On Windows, WinRT's advertisement filter drops the WHOOP even though it
+    // advertises the service UUID, so scan unfiltered and rely on the
+    // service-UUID check in the loop below to identify the device.
+    #[cfg(target_os = "windows")]
+    let scan_filter = ScanFilter::default();
+    #[cfg(not(target_os = "windows"))]
+    let scan_filter = ScanFilter {
+        services: ALL_WHOOP_SERVICES.to_vec(),
+    };
+
+    adapter.start_scan(scan_filter).await?;
 
     loop {
         let peripherals = adapter.peripherals().await?;
@@ -691,7 +701,7 @@ async fn scan_command(
                 continue;
             };
 
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             if properties.address == *device_id {
                 return Ok((peripheral, generation));
             }
@@ -1201,7 +1211,7 @@ impl OpenWhoopCli {
             None => Self::default_adapter(&manager).await,
         }
 
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         Self::default_adapter(&manager).await
     }
 

@@ -79,6 +79,19 @@ pub mod btleplug_backend {
                 descriptors: BTreeSet::new(),
             }
         }
+
+        /// Look up the characteristic discovered during service discovery so it
+        /// carries the real property flags (NOTIFY/INDICATE) and CCCD descriptor.
+        /// WinRT needs these to actually enable notifications; a synthetic
+        /// characteristic with empty flags subscribes to nothing on Windows.
+        /// Falls back to the synthetic characteristic if discovery hasn't run.
+        fn resolve_char(&self, service: Uuid, characteristic: Uuid) -> Characteristic {
+            self.peripheral
+                .characteristics()
+                .into_iter()
+                .find(|c| c.uuid == characteristic && c.service_uuid == service)
+                .unwrap_or_else(|| Self::create_char(service, characteristic))
+        }
     }
 
     impl From<ValueNotification> for BleNotification {
@@ -120,7 +133,7 @@ pub mod btleplug_backend {
 
         async fn subscribe(&self, service: Uuid, characteristic: Uuid) -> anyhow::Result<()> {
             self.peripheral
-                .subscribe(&Self::create_char(service, characteristic))
+                .subscribe(&self.resolve_char(service, characteristic))
                 .await?;
             Ok(())
         }
@@ -128,7 +141,7 @@ pub mod btleplug_backend {
         async fn read(&self, service: Uuid, characteristic: Uuid) -> anyhow::Result<Vec<u8>> {
             Ok(self
                 .peripheral
-                .read(&Self::create_char(service, characteristic))
+                .read(&self.resolve_char(service, characteristic))
                 .await?)
         }
 
@@ -141,7 +154,7 @@ pub mod btleplug_backend {
         ) -> anyhow::Result<()> {
             self.peripheral
                 .write(
-                    &Self::create_char(service, characteristic),
+                    &self.resolve_char(service, characteristic),
                     data,
                     write_type.into(),
                 )
